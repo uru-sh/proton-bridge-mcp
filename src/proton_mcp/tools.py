@@ -303,7 +303,7 @@ TOOLS: list[ToolSpec] = [
         "Answer a calendar invitation now: sends an iCalendar reply (accept, tentative or decline) to the "
         "organizer only, from the invited address. The one tool that sends mail; the server writes the "
         "message itself. Refused unless the invitation is a REQUEST sent to one of this account's addresses "
-        "(an invitation to another address, e.g. a Google one, is answered from that calendar).",
+        "(an invitation to any other address is answered from the calendar that owns it).",
         _schema({"id": ID, "response": RESPONSE}, ["id", "response"]),
         _ann("Answer an invitation", read_only=False, destructive=True, idempotent=False, open_world=True),
         lambda m, a: m.respond_to_invite(a["id"], a["response"]),

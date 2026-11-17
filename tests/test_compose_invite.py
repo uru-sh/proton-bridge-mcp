@@ -123,7 +123,7 @@ def test_invite_parse() -> None:
     assert inv.invited_address == "me@example.com" and inv.your_status == "NEEDS-ACTION" and inv.answerable_here
     other = _invite("invite-other-address.eml")
     assert other.invited_address is None and not other.answerable_here
-    with pytest.raises(Refused, match="Google Calendar"):
+    with pytest.raises(Refused, match="calendar that owns that address"):
         invite.check_answerable(other)
     with pytest.raises(InvalidArgument):
         invite.parse(b"not a calendar", OWN, [])
@@ -196,7 +196,7 @@ def test_respond_to_invite_sends_one_fixed_reply(env: Env, invited: str) -> None
 
 def test_respond_to_invite_refusals_never_touch_smtp(env: Env, invited: str) -> None:
     other = env.mail.search({"subject": "Offsite"})["results"][0]["id"]
-    with pytest.raises(Refused, match="Google Calendar"):
+    with pytest.raises(Refused, match="calendar that owns that address"):
         env.mail.respond_to_invite(other, "accept")
     cancel = env.mail.search({"subject": "Canceled"})["results"][0]["id"]
     with pytest.raises(Refused, match="CANCEL"):

@@ -435,7 +435,7 @@ def test_invite_response_draft_and_refusals(env: Env, seeded: dict) -> None:
     assert b"text/calendar" in literal and b"method=" in literal.lower()
     env.store.add("INBOX", fixture("invite-other-address.eml"), T0 + 20 * DAY)
     other = _id(env, subject="Offsite")
-    with pytest.raises(Refused, match="Google Calendar"):
+    with pytest.raises(Refused, match="calendar that owns that address"):
         env.mail.draft_invite_response(other, "accept")
     env.store.add("INBOX", fixture("invite-cancel.eml"), T0 + 21 * DAY)
     with pytest.raises(Refused, match="CANCEL"):

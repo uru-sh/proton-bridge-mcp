@@ -147,7 +147,7 @@ def check_answerable(inv: Invite) -> None:
         where = f" ({inv.invited_address})" if inv.invited_address else ""
         raise Refused(
             "this invitation was sent to an address that is not one of this Proton account's"
-            f"{where}; answer it from the calendar that owns that address (for a Google address, Google Calendar)"
+            f"{where}; answer it from the calendar that owns that address"
         )
 
 
