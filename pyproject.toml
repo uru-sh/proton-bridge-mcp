@@ -4,15 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "proton-bridge-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for Proton Mail through Proton Mail Bridge: read, organize, draft; sends only calendar replies"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
   "icalendar>=6",
   "imapclient>=3.1",
-  "mcp>=1.26",
+  "jsonschema",
+  "mcp>=2",
   "starlette",
   "uvicorn",
 ]

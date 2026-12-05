@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import time
@@ -10,6 +11,7 @@ from typing import Any
 
 import anyio
 import httpx
+import httpx2
 import pytest
 import uvicorn
 from conftest import Env, fixture
@@ -44,8 +46,9 @@ EXPECTED = {
 
 
 class Running:
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, env: Env) -> None:
         self.base = f"http://127.0.0.1:{port}"
+        self.env = env
 
 
 @pytest.fixture()
@@ -66,15 +69,15 @@ def server(env: Env) -> Iterator[Running]:
         if srv.started:
             break
         time.sleep(0.02)
-    yield Running(port)
+    yield Running(port, env)
     srv.should_exit = True
     t.join(5)
 
 
 def call(base: str, fn: Any) -> Any:
     async def go() -> Any:
-        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {TOKEN}"}, timeout=30) as http:
-            async with streamable_http_client(f"{base}/mcp", http_client=http) as (read, write, _):
+        async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {TOKEN}"}, timeout=30) as http:
+            async with streamable_http_client(f"{base}/mcp", http_client=http) as (read, write):
                 async with ClientSession(read, write) as session:
                     init = await session.initialize()
                     return await fn(session, init)
@@ -92,32 +95,43 @@ def test_tools_list_shape_and_annotations(server: Running) -> None:
     assert set(tools) == set(EXPECTED)
     for name, (ro, destructive, idem, open_world) in EXPECTED.items():
         a = tools[name].annotations
-        assert (a.readOnlyHint, a.destructiveHint, a.idempotentHint, a.openWorldHint) == (ro, destructive, idem, open_world), name
-        assert tools[name].inputSchema["additionalProperties"] is False
+        assert (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint) == (
+            ro,
+            destructive,
+            idem,
+            open_world,
+        ), name
+        assert tools[name].input_schema["additionalProperties"] is False
         assert tools[name].description and len(tools[name].description) > 40
 
 
 def test_round_trip_search_message_thread(server: Running) -> None:
     async def fn(s: ClientSession, _: Any) -> Any:
         found = await s.call_tool("search", {"subject": "budget"})
-        mid = found.structuredContent["results"][0]["id"]
+        mid = found.structured_content["results"][0]["id"]
         msg = await s.call_tool("get_message", {"id": mid})
         thread = await s.call_tool("get_thread", {"id": mid})
-        trip = (await s.call_tool("search", {"has_attachment": True})).structuredContent["results"][0]["id"]
+        trip = (await s.call_tool("search", {"has_attachment": True})).structured_content["results"][0]["id"]
         pdf = await s.call_tool("get_attachment", {"id": trip, "part": "2"})
         img = await s.call_tool("get_attachment", {"id": trip, "part": "1.2"})
         return found, msg, thread, pdf, img
 
     found, msg, thread, pdf, img = call(server.base, fn)
-    assert not found.isError and json.loads(found.content[0].text) == found.structuredContent
-    m = msg.structuredContent
+    assert not found.is_error and json.loads(found.content[0].text) == found.structured_content
+    m = msg.structured_content
     assert m["untrusted"]["headers"]["subject"] == "Re: Budget 2027" and "Numbers look fine" in m["untrusted"]["text"]
-    assert [x["untrusted"]["snippet"] for x in thread.structuredContent["messages"]][0] == "mine"
+    assert [x["untrusted"]["snippet"] for x in thread.structured_content["messages"]][0] == "mine"
     res = [c for c in pdf.content if c.type == "resource"]
-    assert res and res[0].resource.mimeType == "application/pdf" and res[0].resource.blob
-    assert pdf.structuredContent["delivered_as"] == "pdf"
+    assert res and res[0].resource.mime_type == "application/pdf" and res[0].resource.blob
+    assert res[0].resource.uri.startswith("proton-mail://attachment/") and res[0].resource.uri.endswith("/2")
+    assert base64.b64decode(res[0].resource.blob, validate=True).startswith(b"%PDF")
+    assert pdf.structured_content["delivered_as"] == "pdf"
     images = [c for c in img.content if c.type == "image"]
-    assert images and images[0].mimeType == "image/png"
+    assert images and images[0].mime_type == "image/png"
+    assert base64.b64decode(images[0].data, validate=True).startswith(b"\x89PNG")
+    # Each result also opens with the metadata as text, the same document as structured_content.
+    for r in (pdf, img):
+        assert not r.is_error and r.content[0].type == "text" and json.loads(r.content[0].text) == r.structured_content
 
 
 def test_errors_are_typed(server: Running) -> None:
@@ -131,9 +145,63 @@ def test_errors_are_typed(server: Running) -> None:
         )
 
     bad_id, too_many, unknown_arg, unknown_tool, bad_move = call(server.base, fn)
-    assert bad_id.isError and bad_id.structuredContent == {"error": "invalid_id", "message": "not a message id from this server"}
-    assert too_many.isError and unknown_arg.isError and unknown_tool.isError
-    assert bad_move.isError and bad_move.structuredContent["error"] == "invalid_id"
+    assert bad_id.is_error and bad_id.structured_content == {
+        "error": "invalid_id",
+        "message": "not a message id from this server",
+    }
+    assert too_many.is_error and unknown_arg.is_error and unknown_tool.is_error
+    assert bad_move.is_error and bad_move.structured_content["error"] == "invalid_id"
+
+
+def test_arguments_are_checked_against_the_schema(server: Running) -> None:
+    """The SDK no longer validates input, so the server does: a wrong type, a missing
+    key, an extra key, a value outside its enum, range or pattern each come back as
+    an error the model can read, and never reach Bridge."""
+
+    async def fn(s: ClientSession, _: Any) -> list[types.CallToolResult]:
+        return [
+            await s.call_tool("get_message", {"id": 7}),
+            await s.call_tool("get_message", {}),
+            await s.call_tool("get_message", {"id": "m1.x", "extra": 1}),
+            await s.call_tool("folders", {"action": "purge", "name": "Folders/Work"}),
+            await s.call_tool("search", {"limit": 500}),
+            await s.call_tool("get_attachment", {"id": "m1.x", "part": "2; DROP"}),
+            await s.call_tool("mark", {"ids": [], "read": True}),
+            await s.call_tool("move", {"ids": "m1.x", "to": "trash"}),
+        ]
+
+    before = (len(server.env.imap.sent()), server.env.creds.hits)
+    results = call(server.base, fn)
+    assert (len(server.env.imap.sent()), server.env.creds.hits) == before
+    for r in results:
+        assert r.is_error and r.structured_content is None
+        assert r.content[0].text.startswith("Input validation error: ")
+    texts = [r.content[0].text for r in results]
+    assert "7 is not of type 'string'" in texts[0]
+    assert "'id' is a required property" in texts[1]
+    assert "extra" in texts[2]
+    assert "'purge' is not one of" in texts[3]
+    assert "500 is greater than the maximum of 50" in texts[4]
+    assert "does not match" in texts[5]
+    assert "[]" in texts[6]
+    assert "'m1.x' is not of type 'array'" in texts[7]
+
+
+def test_a_tool_that_raises_still_answers_with_a_result(server: Running, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SDK no longer turns a handler's exception into an error result: the
+    server does, and says nothing of what went wrong inside."""
+
+    def boom() -> Any:
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(server.env.mail, "list_mailboxes", boom)
+
+    async def fn(s: ClientSession, _: Any) -> Any:
+        return await s.call_tool("list_mailboxes", {})
+
+    r = call(server.base, fn)
+    assert r.is_error and r.structured_content == {"error": "error", "message": "internal error in the mail server"}
+    assert "secret" not in r.content[0].text
 
 
 def test_bearer_auth(server: Running) -> None:

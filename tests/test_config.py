@@ -183,3 +183,28 @@ def test_endpoint_unreachable() -> None:
 
     with pytest.raises(BridgeUnavailable, match="does not answer"):
         EndpointSource(f"http://127.0.0.1:{free_port()}/v1/account", timeout=1).load()
+
+
+def test_starttls_drops_what_arrived_in_the_clear(tmp_path: Path, certs: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bytes sent in the clear behind the STARTTLS answer (what someone on the
+    path could add) are never read as if they had come through TLS."""
+    import fakeimap
+
+    def starttls(self: fakeimap.Handler, tag: str, args: list) -> None:
+        self.out(f"{tag} OK begin TLS\r\n* BYE said in the clear\r\n".encode())
+        self.request = self.server.tls.wrap_socket(self.request, server_side=True)
+        self.rfile = self.request.makefile("rb")
+        self.wfile = self.request.makefile("wb")
+
+    monkeypatch.setattr(fakeimap.Handler, "cmd_STARTTLS", starttls)
+    store = Store()
+    srv = FakeIMAP(
+        store, tls_context(str(certs["bridge"].cert), str(certs["bridge"].key)), PASSWORD, ["me@example.com"], implicit_tls=False
+    ).start()
+    bridge = Bridge(config.load(static_env(tmp_path, certs["bridge"], srv.port, imap_ssl=False)).source, sleep=lambda s: None)
+    try:
+        assert Mail(bridge, DateCache()).list_mailboxes()["mailboxes"]
+        assert srv.sent()[0] == "STARTTLS"
+    finally:
+        bridge.close()
+        srv.stop()

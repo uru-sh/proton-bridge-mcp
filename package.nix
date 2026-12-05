@@ -11,7 +11,7 @@
 
 python3Packages.buildPythonApplication {
   pname = "proton-bridge-mcp";
-  version = "0.1.0";
+  version = "0.2.0";
   pyproject = true;
 
   src = lib.fileset.toSource {
@@ -29,6 +29,7 @@ python3Packages.buildPythonApplication {
   dependencies = with python3Packages; [
     icalendar
     imapclient
+    jsonschema
     mcp
     starlette
     uvicorn

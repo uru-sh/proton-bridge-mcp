@@ -1,7 +1,7 @@
 {
   description = "MCP server for Proton Mail through Proton Mail Bridge";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs =
     { self, nixpkgs }:

@@ -111,8 +111,15 @@ class Client(IMAPClient):
         typ, data = self._imap._simple_command("STARTTLS")
         self._checkok("starttls", typ, data)
         self._starttls_done = True
-        self._imap.sock = self._ctx.wrap_socket(self._imap.sock, server_hostname=self._creds.tls_name)
-        self._imap.file = self._imap.sock.makefile("rb")
+        imap = self._imap
+        imap.sock = self._ctx.wrap_socket(imap.sock, server_hostname=self._creds.tls_name)
+        # imaplib (3.14) reads the socket through its own buffer and keeps
+        # `_file` only to close it: set what its own starttls() sets, and
+        # drop what the buffer holds. Bytes that arrived in the clear behind
+        # the STARTTLS answer must not be read as if they had come through
+        # TLS, and imaplib's own starttls() keeps them.
+        imap._file = imap.sock.makefile("rb")
+        imap._readbuf = []
         self._cached_capabilities = None
         return data[0]
 
