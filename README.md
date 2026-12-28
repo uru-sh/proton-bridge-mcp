@@ -159,6 +159,9 @@ tests reproduce them:
   re-finds a message when a resync changes UIDVALIDITY.
 - Bridge closes its IMAP listener while Proton is unreachable and drops
   connections without notice; a read is retried once, a write never.
+- A FETCH that is not a PEEK marks the message as read, one message it cannot
+  serve aborts the whole FETCH, and twenty refused commands close the
+  connection.
 - Messages Bridge could not decrypt arrive as armored PGP with a note; they
   are reported as undecryptable.
 - Drafts created over IMAP keep subject, recipients, body and attachments;
